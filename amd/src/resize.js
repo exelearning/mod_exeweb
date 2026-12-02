@@ -46,10 +46,20 @@ const updateIframeTitle = function(iframe) {
  */
 export const exewebResize = function() {
     let iFrame = document.querySelector('#exewebobject');
-    if (iFrame.contentDocument.body) {
+    if (iFrame && iFrame.contentDocument && iFrame.contentDocument.body) {
+        // Remember scroll positions: shrinking the iframe can clamp them.
+        const page = document.getElementById('exewebpage');
+        const winY = window.scrollY;
+        const pageY = page ? page.scrollTop : 0; // Scroller in fullscreen mode.
         iFrame.style.width = '100%';
-        let iFrameHeight = iFrame.contentDocument.body.scrollHeight;
+        // Shrink first so content sized with vh units (sticky footers) cannot feed back into the measure.
+        iFrame.style.height = '0px'; // CSS min-height (350px) still applies.
+        let iFrameHeight = iFrame.contentDocument.documentElement.scrollHeight;
         iFrame.style.height = (iFrameHeight + 50) + 'px';
+        window.scrollTo(window.scrollX, winY);
+        if (page) {
+            page.scrollTop = pageY;
+        }
         Log.debug('iFrame height: ' + (iFrameHeight + 50) + 'px');
     }
 };
