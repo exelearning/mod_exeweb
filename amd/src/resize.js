@@ -27,6 +27,7 @@
 import Log from 'core/log';
 
 let contentName = '';
+let frameRequest = 0;
 
 const updateIframeTitle = function(iframe) {
     try {
@@ -39,19 +40,60 @@ const updateIframeTitle = function(iframe) {
 };
 
 /**
+ * Fits the iframe height to its content.
+ */
+const fitIframe = function() {
+    frameRequest = 0;
+    const iFrame = document.getElementById('exewebobject');
+    if (!iFrame || !iFrame.contentDocument || !iFrame.contentDocument.body) {
+        return;
+    }
+    // Keep the page height while the iframe is shrunk, so the page scroll is not clamped.
+    const holder = iFrame.parentElement;
+    const holderMinHeight = holder.style.minHeight;
+    holder.style.minHeight = holder.offsetHeight + 'px';
+    const previous = iFrame.style.height;
+    iFrame.style.width = '100%';
+    // Shrink first so content sized with vh units (sticky footers) cannot feed back into the measure.
+    iFrame.style.height = '0px'; // CSS min-height (350px) still applies.
+    const height = (iFrame.contentDocument.documentElement.scrollHeight + 50) + 'px';
+    iFrame.style.height = height;
+    holder.style.minHeight = holderMinHeight;
+    if (height !== previous) {
+        Log.debug('iFrame height: ' + height);
+    }
+};
+
+/**
  * Resizes iFrame and container height to iframes body size.
  * This function is to be declared on window namespace so iframe onload event can find it.
- * Used as mutation observer callback.
- *
+ * All the calls of a frame are grouped into a single measure.
  */
 export const exewebResize = function() {
-    let iFrame = document.querySelector('#exewebobject');
-    if (iFrame.contentDocument.body) {
-        iFrame.style.width = '100%';
-        let iFrameHeight = iFrame.contentDocument.body.scrollHeight;
-        iFrame.style.height = (iFrameHeight + 50) + 'px';
-        Log.debug('iFrame height: ' + (iFrameHeight + 50) + 'px');
+    if (!frameRequest) {
+        frameRequest = window.requestAnimationFrame(fitIframe);
     }
+};
+
+/**
+ * Shrinking the iframe to measure it makes the browser fire a resize event inside the content even when its
+ * final size has not changed. Stop those events before the content handlers get them: a handler that changes
+ * the DOM would set off a new measure, and so on endlessly.
+ *
+ * @param {Window} contentWindow
+ */
+const muteMeasureResizes = function(contentWindow) {
+    let width = contentWindow.innerWidth;
+    let height = contentWindow.innerHeight;
+    // Capture listeners on the window run before the bubbling ones, which is how content handlers are added.
+    contentWindow.addEventListener('resize', (event) => {
+        if (contentWindow.innerWidth === width && contentWindow.innerHeight === height) {
+            event.stopImmediatePropagation();
+            return;
+        }
+        width = contentWindow.innerWidth;
+        height = contentWindow.innerHeight;
+    }, true);
 };
 
 /**
@@ -60,16 +102,23 @@ export const exewebResize = function() {
  * @param {event} event
  */
 export const exewebIframeOnload = function(event) {
-    exewebResize();
     let iFrame = event.target;
+    // Null if the user followed a link to another site inside the iframe.
+    const contentDocument = iFrame.contentDocument;
+    if (!contentDocument || !contentDocument.body) {
+        return;
+    }
+    exewebResize();
     updateIframeTitle(iFrame);
+    muteMeasureResizes(iFrame.contentWindow);
     // Set a mutation observer, so we can adapt to changes from iFrame's javascript (such
     // as tab clicks o hide/show sections).
     const config = {attributes: true, childList: true, subtree: true};
-    const observer = new MutationObserver(window.exewebResize);
-    observer.observe(iFrame.contentDocument.body, config);
+    new MutationObserver(exewebResize).observe(contentDocument.body, config);
+    // Changes in size without DOM mutations: images and web fonts that finish loading, CSS transitions...
+    new iFrame.contentWindow.ResizeObserver(exewebResize).observe(contentDocument.documentElement);
     // Watch for title changes caused by hash-based navigation within the same page.
-    const titleEl = iFrame.contentDocument.querySelector('title');
+    const titleEl = contentDocument.querySelector('title');
     if (titleEl) {
         new MutationObserver(() => updateIframeTitle(iFrame)).observe(titleEl, {childList: true});
     }
@@ -83,15 +132,27 @@ export const init = (iframeid, name) => {
 
     let page = document.getElementById('exewebpage');
     let iframe = document.getElementById('exewebobject');
+    if (!page || !iframe) {
+        // Displayed in a pop-up or a new window: there is no embedded content.
+        return;
+    }
     Log.debug('Setting iFframe load event listener');
     iframe.addEventListener('load', exewebIframeOnload);
 
-    if (iframe.contentDocument.readyState === 'complete') {
-        exewebResize();
-        updateIframeTitle(iframe);
+    // The content may have finished loading before this module: its load event has already passed.
+    const contentDocument = iframe.contentDocument;
+    if (contentDocument && contentDocument.readyState === 'complete' && contentDocument.URL !== 'about:blank') {
+        exewebIframeOnload({target: iframe});
     }
 
-    // Watch for page changes.
-    const pageObserver = new ResizeObserver(exewebResize);
+    // Watch for page width changes (drawers, window, fullscreen). Height changes come from the iframe itself.
+    let pageWidth = -1;
+    const pageObserver = new ResizeObserver((entries) => {
+        const width = entries[entries.length - 1].contentRect.width;
+        if (width !== pageWidth) {
+            pageWidth = width;
+            exewebResize();
+        }
+    });
     pageObserver.observe(page);
 };
