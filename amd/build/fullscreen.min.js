@@ -29,6 +29,22 @@ define([
         'core/templates'
     ], function($) {
         "use strict";
+
+        /**
+         * In fullscreen the viewer fills the screen even when the content is short: the iframe is at least as
+         * tall as the space below the top strip. Taller content keeps growing and scrolls.
+         */
+        const fitFullscreenMinHeight = function() {
+            let page = document.getElementById('exewebpage');
+            let iframe = document.getElementById('exewebobject');
+            if (!page.classList.contains('fullscreen') || !iframe) {
+                page.style.removeProperty('--exeweb-fullscreen-min-height');
+                return;
+            }
+            let top = iframe.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop;
+            page.style.setProperty('--exeweb-fullscreen-min-height', (page.clientHeight - top) + 'px');
+        };
+
         /**
          * @constructor
          */
@@ -38,6 +54,7 @@ define([
              document.addEventListener('mozfullscreenchange', this.changeFullScreen, false);
              document.addEventListener('MSFullscreenChange', this.changeFullScreen, false);
              document.addEventListener('webkitfullscreenchange', this.changeFullScreen, false);
+             window.addEventListener('resize', fitFullscreenMinHeight);
         }
 
         Fullscreen.prototype.changeFullScreen = function(e) {
@@ -50,13 +67,19 @@ define([
                 btnToggle.classList.remove('actived');
                 page.classList.remove('fullscreen');
                 iframe.classList.remove('fullscreen');
-                btnEdit.classList.remove('hidden');
+                // Only teachers who can edit with eXeLearning Cloud have the edit button.
+                if (btnEdit) {
+                    btnEdit.classList.remove('hidden');
+                }
             } else {
                 btnToggle.classList.add('actived');
                 page.classList.add('fullscreen');
                 iframe.classList.add('fullscreen');
-                btnEdit.classList.add('hidden');
+                if (btnEdit) {
+                    btnEdit.classList.add('hidden');
+                }
             }
+            fitFullscreenMinHeight();
         };
 
         Fullscreen.prototype.toggleFullScreen = function(e) {

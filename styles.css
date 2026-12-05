@@ -63,6 +63,10 @@
 
 #page-mod-exeweb-view #exewebpage.fullscreen #exewebobject {
     height: 100vh;
+    /* Set by amd/src/fullscreen.js: the screen height below the top strip. */
+    min-height: var(--exeweb-fullscreen-min-height, 350px);
+    /* Block, so the line box adds no space below and the screen does not scroll. */
+    display: block;
     border: none;
 }
 
