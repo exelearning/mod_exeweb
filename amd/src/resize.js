@@ -28,6 +28,7 @@ import Log from 'core/log';
 
 let contentName = '';
 let frameRequest = 0;
+let wiredDocument = null;
 
 const updateIframeTitle = function(iframe) {
     try {
@@ -48,26 +49,38 @@ const fitIframe = function() {
     if (!iFrame || !iFrame.contentDocument || !iFrame.contentDocument.body) {
         return;
     }
+    const root = iFrame.contentDocument.documentElement;
     // Keep the page height while the iframe is shrunk, so the page scroll is not clamped.
     const holder = iFrame.parentElement;
     const holderMinHeight = holder.style.minHeight;
     holder.style.minHeight = holder.offsetHeight + 'px';
     const previous = iFrame.style.height;
     iFrame.style.width = '100%';
+    // The shrunk content would get a vertical scrollbar and be measured narrower than it is shown.
+    const overflow = root.style.overflow;
+    root.style.overflow = 'hidden';
     // Shrink first so content sized with vh units (sticky footers) cannot feed back into the measure.
     iFrame.style.height = '0px'; // CSS min-height (350px) still applies.
-    const height = (iFrame.contentDocument.documentElement.scrollHeight + 50) + 'px';
-    iFrame.style.height = height;
+    const measured = root.scrollHeight;
+    // scrollHeight is never below the viewport: add the margin only to content taller than the minimum height.
+    iFrame.style.height = (measured > iFrame.clientHeight ? measured + 50 : measured) + 'px';
+    root.style.overflow = overflow;
+    // Content sized with vh units may be taller at the final height (max-width: 80vh): grow once to fit it.
+    // Every measure starts again from the shrunk iframe, so this cannot grow endlessly.
+    const shown = root.scrollHeight;
+    if (shown > iFrame.clientHeight) {
+        iFrame.style.height = shown + 'px';
+    }
     holder.style.minHeight = holderMinHeight;
+    const height = iFrame.style.height;
     if (height !== previous) {
         Log.debug('iFrame height: ' + height);
     }
 };
 
 /**
- * Resizes iFrame and container height to iframes body size.
+ * Schedules fitIframe for the next animation frame; calls within a frame are coalesced.
  * This function is to be declared on window namespace so iframe onload event can find it.
- * All the calls of a frame are grouped into a single measure.
  */
 export const exewebResize = function() {
     if (!frameRequest) {
@@ -87,7 +100,8 @@ const muteMeasureResizes = function(contentWindow) {
     let height = contentWindow.innerHeight;
     // Capture listeners on the window run before the bubbling ones, which is how content handlers are added.
     contentWindow.addEventListener('resize', (event) => {
-        if (contentWindow.innerWidth === width && contentWindow.innerHeight === height) {
+        // Events dispatched by the content scripts (to lay out charts or sliders again) are not stopped.
+        if (event.isTrusted && contentWindow.innerWidth === width && contentWindow.innerHeight === height) {
             event.stopImmediatePropagation();
             return;
         }
@@ -106,8 +120,14 @@ export const exewebIframeOnload = function(event) {
     // Null if the user followed a link to another site inside the iframe.
     const contentDocument = iFrame.contentDocument;
     if (!contentDocument || !contentDocument.body) {
+        iFrame.title = contentName;
         return;
     }
+    // Already set up: init may find the content loaded before its load event fires.
+    if (contentDocument === wiredDocument) {
+        return;
+    }
+    wiredDocument = contentDocument;
     exewebResize();
     updateIframeTitle(iFrame);
     muteMeasureResizes(iFrame.contentWindow);
